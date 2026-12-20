@@ -1,0 +1,9 @@
+{
+  "id": "compact-notice",
+  "name": "Compact Notice",
+  "description": "Shows a Compact completed divider in chat, hides the /compact command message, and sends a notification when compaction finishes.",
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.22.0"
+  }
+}

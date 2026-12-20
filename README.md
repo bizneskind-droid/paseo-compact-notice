@@ -4,6 +4,8 @@ A lightweight [Paseo](https://paseo.sh) plugin that shows a centered `Compact co
 
 Works with both native providers (emitting `compaction` timeline items) and ACP providers (such as Antigravity) where `/compact` runs as a regular slash command.
 
+![Compact completed divider](assets/screenshot.png)
+
 ## Installation
 
 ```bash

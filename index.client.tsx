@@ -19,8 +19,9 @@ function CompactNoticeRow({ item, theme, layout }: PluginTimelineItemProps<Compa
           width: "100%",
           flexDirection: "row",
           alignItems: "center",
-          gap: 12,
-          paddingVertical: layout.compact ? 8 : 12,
+          gap: 14,
+          paddingVertical: layout.compact ? 14 : 18,
+          marginVertical: layout.compact ? 4 : 6,
         },
         line: {
           flex: 1,

@@ -2,13 +2,96 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
   COMPACT_NOTICE_KIND,
   COMPACT_NOTICE_VERSION,
+  compactStatusSubscription,
   type CompactNoticeData,
 } from "./shared/compact-notice";
 
 const COMPACT_COMMAND_RE = /^\/compact(?:\s|$)/i;
 
 export default function contribute(server: PluginServerContext) {
+  const activeCompactByAgent = new Map<string, string>();
+  const subscribersByAgent = new Map<string, Set<(text: string | null) => void>>();
+
+  function setActiveCompact(agentId: string, text: string | null): void {
+    const prev = activeCompactByAgent.get(agentId) ?? null;
+    if (prev === text) {
+      return;
+    }
+    if (text === null) {
+      activeCompactByAgent.delete(agentId);
+    } else {
+      activeCompactByAgent.set(agentId, text);
+    }
+    const listeners = subscribersByAgent.get(agentId);
+    if (listeners) {
+      for (const notify of listeners) {
+        notify(text);
+      }
+    }
+  }
+
+  server.handle(compactStatusSubscription, ({ agentId }, context) => {
+    const push = (text: string | null) => {
+      void context.push({ text }).catch(() => {});
+    };
+
+    let listeners = subscribersByAgent.get(agentId);
+    if (!listeners) {
+      listeners = new Set();
+      subscribersByAgent.set(agentId, listeners);
+    }
+    listeners.add(push);
+    push(activeCompactByAgent.get(agentId) ?? null);
+
+    return () => {
+      listeners.delete(push);
+      if (listeners.size === 0) {
+        subscribersByAgent.delete(agentId);
+      }
+    };
+  });
+
+  const unhookBefore = server.addHook("agent.turn.before", async (event, context) => {
+    if (event.agent.background) {
+      return;
+    }
+
+    const agentRef = context.paseo.agents.ref(event.agent.id);
+    let entries: Array<{ turnId?: string | null; item: Record<string, unknown> }> = [];
+    try {
+      const page = await agentRef.timeline.refetch({
+        direction: "tail",
+        limit: 1,
+        wholeTurns: true,
+      });
+      entries = page.entries as Array<{ turnId?: string | null; item: Record<string, unknown> }>;
+    } catch {
+      return;
+    }
+
+    const turnEntries = event.turnId
+      ? entries.filter((entry) => entry.turnId === event.turnId)
+      : entries;
+
+    for (const { item } of turnEntries) {
+      if (
+        item.type === "user_message" &&
+        typeof item.text === "string" &&
+        COMPACT_COMMAND_RE.test(item.text.trim())
+      ) {
+        setActiveCompact(event.agent.id, item.text.trim());
+        return;
+      }
+    }
+  });
+
+  const unhookClose = server.addHook("agent.close.after", async (event) => {
+    setActiveCompact(event.agent.id, null);
+  });
+
   const unhookAfter = server.addHook("agent.turn.after", async (event, context) => {
+    setActiveCompact(event.agent.id, null);
+
     if (event.agent.background || event.outcome.kind === "canceled") {
       return;
     }
@@ -31,7 +114,6 @@ export default function contribute(server: PluginServerContext) {
       : entries;
 
     let isManualCompact = false;
-    let commandMessageId: string | undefined;
     let compactionItem: { trigger?: string } | null = null;
 
     for (const { item } of turnEntries) {
@@ -41,12 +123,6 @@ export default function contribute(server: PluginServerContext) {
         COMPACT_COMMAND_RE.test(item.text.trim())
       ) {
         isManualCompact = true;
-        commandMessageId =
-          typeof item.messageId === "string"
-            ? item.messageId
-            : typeof item.clientMessageId === "string"
-              ? item.clientMessageId
-              : undefined;
       } else if (item.type === "compaction") {
         compactionItem = {
           trigger: typeof item.trigger === "string" ? item.trigger : undefined,
@@ -66,7 +142,6 @@ export default function contribute(server: PluginServerContext) {
     const data: CompactNoticeData = {
       status,
       trigger,
-      ...(commandMessageId ? { commandMessageId } : {}),
       ...(event.outcome.kind === "failed" ? { errorMessage: event.outcome.error.message } : {}),
     };
 
@@ -84,13 +159,17 @@ export default function contribute(server: PluginServerContext) {
       // Timeline append failed; still try notification.
     }
 
-    const title = status === "failed" ? "Compact failed" : "Compact completed";
+    const agentTitle = event.agent.title?.trim();
+    const title =
+      status === "failed"
+        ? "Compact failed"
+        : trigger === "auto"
+          ? "Auto-compact completed"
+          : "Compact completed";
     const body =
       status === "failed"
-        ? data.errorMessage ?? "Context compaction failed"
-        : event.agent.title
-          ? `${event.agent.title}: compact completed`
-          : "compact completed";
+        ? data.errorMessage ?? agentTitle ?? "Context compaction failed"
+        : agentTitle || "Ready for your next message";
 
     try {
       await server.notifications.send({
@@ -106,6 +185,10 @@ export default function contribute(server: PluginServerContext) {
   });
 
   return () => {
+    unhookBefore();
+    unhookClose();
     unhookAfter();
+    activeCompactByAgent.clear();
+    subscribersByAgent.clear();
   };
 }

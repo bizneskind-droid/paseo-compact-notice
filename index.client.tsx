@@ -1,81 +1,25 @@
 import {
   useAgent,
+  useSubscription,
+  type PluginChatFooterItemProps,
   type PluginClientContext,
   type PluginTimelineItemProps,
 } from "@getpaseo/plugin/client";
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import {
-  COMPACT_COMMAND_KIND,
-  COMPACT_COMMAND_VERSION,
   COMPACT_NOTICE_KIND,
   COMPACT_NOTICE_VERSION,
-  compactCommandSchema,
   compactNoticeSchema,
-  type CompactCommandData,
+  compactStatusSubscription,
   type CompactNoticeData,
 } from "./shared/compact-notice";
 
 const COMPACT_COMMAND_RE = /^\/compact(?:\s|$)/i;
 
-const completedByAgent = new Map<string, Set<string>>();
-const latestNoticeTsByAgent = new Map<string, number>();
-const listeners = new Set<() => void>();
-
-function subscribeCompleted(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
-function markCompactCompleted(agentId: string, commandMessageId: string | undefined, noticeTs: number): void {
-  let changed = false;
-
-  if (commandMessageId) {
-    let set = completedByAgent.get(agentId);
-    if (!set) {
-      set = new Set();
-      completedByAgent.set(agentId, set);
-    }
-    if (!set.has(commandMessageId)) {
-      set.add(commandMessageId);
-      changed = true;
-    }
-  }
-
-  const prevTs = latestNoticeTsByAgent.get(agentId) ?? 0;
-  if (noticeTs > prevTs) {
-    latestNoticeTsByAgent.set(agentId, noticeTs);
-    changed = true;
-  }
-
-  if (changed) {
-    for (const listener of listeners) {
-      listener();
-    }
-  }
-}
-
-function isCommandCompleted(agentId: string, messageId: string | undefined, commandTs: number): boolean {
-  if (messageId && completedByAgent.get(agentId)?.has(messageId)) {
-    return true;
-  }
-  const latestTs = latestNoticeTsByAgent.get(agentId);
-  if (latestTs !== undefined && latestTs >= commandTs) {
-    return true;
-  }
-  return false;
-}
-
-function CompactNoticeRow({ agentId, item, theme, layout, timestamp }: PluginTimelineItemProps<CompactNoticeData>) {
+function CompactNoticeRow({ item, theme, layout }: PluginTimelineItemProps<CompactNoticeData>) {
   const data = item.data;
   const isFailed = data.status === "failed";
-  const noticeTs = timestamp.getTime();
-
-  useEffect(() => {
-    markCompactCompleted(agentId, data.commandMessageId, noticeTs);
-  }, [agentId, data.commandMessageId, noticeTs]);
 
   const styles = useMemo(
     () =>
@@ -120,14 +64,17 @@ function CompactNoticeRow({ agentId, item, theme, layout, timestamp }: PluginTim
   );
 }
 
-function CompactCommandRow({ agentId, item, theme, layout, timestamp }: PluginTimelineItemProps<CompactCommandData>) {
+function ActiveCompactFooter({ agentId, theme, layout }: PluginChatFooterItemProps) {
   const agent = useAgent(agentId);
-  const commandTs = timestamp.getTime();
-  const completed = useSyncExternalStore(
-    subscribeCompleted,
-    () => isCommandCompleted(agentId, item.data.messageId, commandTs),
-    () => true,
-  );
+  const [activeText, setActiveText] = useState<string | null>(null);
+
+  useEffect(() => {
+    setActiveText(null);
+  }, [agentId]);
+
+  useSubscription(compactStatusSubscription, { agentId }, (event) => {
+    setActiveText(event.text);
+  });
 
   const styles = useMemo(
     () =>
@@ -153,14 +100,14 @@ function CompactCommandRow({ agentId, item, theme, layout, timestamp }: PluginTi
     [theme, layout.compact],
   );
 
-  if (completed || agent?.status !== "running") {
+  if (!activeText || agent?.status !== "running") {
     return null;
   }
 
   return (
     <View style={styles.row} pointerEvents="none">
       <View style={styles.bubble}>
-        <Text style={styles.text}>{item.data.text}</Text>
+        <Text style={styles.text}>{activeText}</Text>
       </View>
     </View>
   );
@@ -173,39 +120,23 @@ export default function contribute(client: PluginClientContext) {
     schema: compactNoticeSchema,
     Component: CompactNoticeRow,
   });
-  const unregCommand = client.addTimelineRenderer({
-    kind: COMPACT_COMMAND_KIND,
-    version: COMPACT_COMMAND_VERSION,
-    schema: compactCommandSchema,
-    Component: CompactCommandRow,
+  const unregFooter = client.addChatFooterItem({
+    id: "active-compact-command",
+    Component: ActiveCompactFooter,
   });
   const unregTransformer = client.addTimelineTransformer({
     id: "hide-compact-command",
     query: { itemType: "user_message" },
     transform({ item }) {
       if (typeof item.text === "string" && COMPACT_COMMAND_RE.test(item.text.trim())) {
-        const messageId = item.messageId ?? item.clientMessageId;
-        return {
-          items: [
-            {
-              type: "plugin",
-              id: `compact-cmd-${messageId ?? "msg"}`,
-              kind: COMPACT_COMMAND_KIND,
-              version: COMPACT_COMMAND_VERSION,
-              data: {
-                text: item.text.trim(),
-                ...(messageId ? { messageId } : {}),
-              },
-            },
-          ],
-        };
+        return { items: [] };
       }
       return undefined;
     },
   });
   return () => {
     unregNotice();
-    unregCommand();
+    unregFooter();
     unregTransformer();
   };
 }

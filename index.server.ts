@@ -31,6 +31,7 @@ export default function contribute(server: PluginServerContext) {
       : entries;
 
     let isManualCompact = false;
+    let commandMessageId: string | undefined;
     let compactionItem: { trigger?: string } | null = null;
 
     for (const { item } of turnEntries) {
@@ -40,6 +41,12 @@ export default function contribute(server: PluginServerContext) {
         COMPACT_COMMAND_RE.test(item.text.trim())
       ) {
         isManualCompact = true;
+        commandMessageId =
+          typeof item.messageId === "string"
+            ? item.messageId
+            : typeof item.clientMessageId === "string"
+              ? item.clientMessageId
+              : undefined;
       } else if (item.type === "compaction") {
         compactionItem = {
           trigger: typeof item.trigger === "string" ? item.trigger : undefined,
@@ -59,6 +66,7 @@ export default function contribute(server: PluginServerContext) {
     const data: CompactNoticeData = {
       status,
       trigger,
+      ...(commandMessageId ? { commandMessageId } : {}),
       ...(event.outcome.kind === "failed" ? { errorMessage: event.outcome.error.message } : {}),
     };
 

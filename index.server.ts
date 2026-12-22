@@ -3,10 +3,11 @@ import {
   COMPACT_NOTICE_KIND,
   COMPACT_NOTICE_VERSION,
   compactStatusSubscription,
+  formatCompactNoticeTitle,
+  parseCompactCommand,
+  type CompactCommand,
   type CompactNoticeData,
 } from "./shared/compact-notice";
-
-const COMPACT_COMMAND_RE = /^\/compact(?:\s|$)/i;
 
 export default function contribute(server: PluginServerContext) {
   const activeCompactByAgent = new Map<string, string>();
@@ -77,7 +78,7 @@ export default function contribute(server: PluginServerContext) {
       if (
         item.type === "user_message" &&
         typeof item.text === "string" &&
-        COMPACT_COMMAND_RE.test(item.text.trim())
+        parseCompactCommand(item.text) !== null
       ) {
         setActiveCompact(event.agent.id, item.text.trim());
         return;
@@ -113,16 +114,15 @@ export default function contribute(server: PluginServerContext) {
       ? entries.filter((entry) => entry.turnId === event.turnId)
       : entries;
 
-    let isManualCompact = false;
+    let manualCommand: CompactCommand | null = null;
     let compactionItem: { trigger?: string } | null = null;
 
     for (const { item } of turnEntries) {
-      if (
-        item.type === "user_message" &&
-        typeof item.text === "string" &&
-        COMPACT_COMMAND_RE.test(item.text.trim())
-      ) {
-        isManualCompact = true;
+      if (item.type === "user_message" && typeof item.text === "string") {
+        const command = parseCompactCommand(item.text);
+        if (command) {
+          manualCommand = command;
+        }
       } else if (item.type === "compaction") {
         compactionItem = {
           trigger: typeof item.trigger === "string" ? item.trigger : undefined,
@@ -130,18 +130,19 @@ export default function contribute(server: PluginServerContext) {
       }
     }
 
-    if (!isManualCompact && !compactionItem) {
+    if (!manualCommand && !compactionItem) {
       return;
     }
 
     const status: CompactNoticeData["status"] =
       event.outcome.kind === "failed" ? "failed" : "completed";
     const trigger: CompactNoticeData["trigger"] =
-      compactionItem?.trigger === "auto" && !isManualCompact ? "auto" : "manual";
+      compactionItem?.trigger === "auto" && !manualCommand ? "auto" : "manual";
 
     const data: CompactNoticeData = {
       status,
       trigger,
+      ...(manualCommand ? { command: manualCommand } : {}),
       ...(event.outcome.kind === "failed" ? { errorMessage: event.outcome.error.message } : {}),
     };
 
@@ -160,15 +161,12 @@ export default function contribute(server: PluginServerContext) {
     }
 
     const agentTitle = event.agent.title?.trim();
-    const title =
-      status === "failed"
-        ? "Compact failed"
-        : trigger === "auto"
-          ? "Auto-compact completed"
-          : "Compact completed";
+    const title = formatCompactNoticeTitle(data);
     const body =
       status === "failed"
-        ? data.errorMessage ?? agentTitle ?? "Context compaction failed"
+        ? data.errorMessage ??
+          agentTitle ??
+          (data.command === "compress" ? "Context compression failed" : "Context compaction failed")
         : agentTitle || "Ready for your next message";
 
     try {

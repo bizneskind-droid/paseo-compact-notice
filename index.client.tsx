@@ -12,10 +12,10 @@ import {
   COMPACT_NOTICE_VERSION,
   compactNoticeSchema,
   compactStatusSubscription,
+  formatCompactNoticeTitle,
+  parseCompactCommand,
   type CompactNoticeData,
 } from "./shared/compact-notice";
-
-const COMPACT_COMMAND_RE = /^\/compact(?:\s|$)/i;
 
 function CompactNoticeRow({ item, theme, layout }: PluginTimelineItemProps<CompactNoticeData>) {
   const data = item.data;
@@ -47,13 +47,8 @@ function CompactNoticeRow({ item, theme, layout }: PluginTimelineItemProps<Compa
     [theme, layout.compact, isFailed],
   );
 
-  const text = isFailed
-    ? data.errorMessage
-      ? `Compact failed: ${data.errorMessage}`
-      : "Compact failed"
-    : data.trigger === "auto"
-      ? "Auto-compact completed"
-      : "Compact completed";
+  const title = formatCompactNoticeTitle(data);
+  const text = isFailed && data.errorMessage ? `${title}: ${data.errorMessage}` : title;
 
   return (
     <View style={styles.wrapper} pointerEvents="none">
@@ -128,7 +123,7 @@ export default function contribute(client: PluginClientContext) {
     id: "hide-compact-command",
     query: { itemType: "user_message" },
     transform({ item }) {
-      if (typeof item.text === "string" && COMPACT_COMMAND_RE.test(item.text.trim())) {
+      if (typeof item.text === "string" && parseCompactCommand(item.text) !== null) {
         return { items: [] };
       }
       return undefined;

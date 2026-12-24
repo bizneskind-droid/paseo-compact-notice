@@ -2,6 +2,7 @@
   "id": "compact-notice",
   "name": "Compact Notice",
   "description": "Shows a Compact/Compress completed divider in chat, hides the /compact or /compress command message, and sends a notification when compaction finishes.",
+  "icon": "assets/icon.png",
   "media": ["assets/screenshot.png"],
   "requirements": {
     "paseo": ">=0.22.0"

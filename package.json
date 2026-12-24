@@ -1,7 +1,7 @@
 {
   "name": "compact-notice",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Shows a Compact/Compress completed divider in chat, hides the /compact or /compress command message, and sends a notification when compaction finishes.",
   "license": "MIT",
   "files": [
